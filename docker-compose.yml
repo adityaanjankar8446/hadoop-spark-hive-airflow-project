@@ -1,0 +1,194 @@
+
+version: '3.8'
+
+services:
+
+  # ======================
+  # Hadoop NameNode
+  # ======================
+  hadoop-namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop2.7.4-java8
+    container_name: hadoop-namenode
+    environment:
+      CLUSTER_NAME: "test"
+      CORE_CONF_fs_defaultFS: "hdfs://hadoop-namenode:9000"
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    volumes:
+      - hadoop_namenode_data:/hadoop/dfs/name
+      - ./data:/data
+
+  # ======================
+  # Hadoop DataNode
+  # ======================
+  hadoop-datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop2.7.4-java8
+    container_name: hadoop-datanode
+    environment:
+      CORE_CONF_fs_defaultFS: "hdfs://hadoop-namenode:9000"
+    depends_on:
+      - hadoop-namenode
+    volumes:
+      - hadoop_datanode_data:/hadoop/dfs/data
+      - ./data:/data
+
+  # ======================
+  # Spark Master
+  # ======================
+  spark-master:
+    image: bde2020/spark-master:2.4.0-hadoop2.7
+    container_name: spark-master
+    ports:
+      - "4040:4040"
+      - "8080:8080"
+    environment:
+      - INIT_DAEMON_STEP=setup_spark
+    volumes:
+      - spark-events:/tmp/spark-events
+
+  # ======================
+  # Spark Worker
+  # ======================
+  spark-worker:
+    image: bde2020/spark-worker:2.4.0-hadoop2.7
+    container_name: spark-worker
+    environment:
+      - SPARK_MASTER=spark://spark-master:7077
+      - INIT_DAEMON_STEP=setup_spark
+    volumes:
+      - spark-events:/tmp/spark-events
+    depends_on:
+      - spark-master
+
+
+  spark-history-server:
+    image: apache/spark:3.5.0
+    container_name: spark-history-server
+    ports:
+      - "18080:18080"
+    command: >
+      /opt/spark/bin/spark-class org.apache.spark.deploy.history.HistoryServer
+    environment:
+      - SPARK_HISTORY_OPTS=-Dspark.history.fs.logDirectory=file:/tmp/spark-events
+    volumes:
+      - spark-events:/tmp/spark-events
+
+  # ======================
+  # Hive
+  # ======================
+  hive-metastore:
+    image: bde2020/hive-metastore-postgresql:2.3.0
+    container_name: hive-metastore
+    environment:
+      POSTGRES_DB: metastore
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hive
+    ports:
+      - "9083:9083"
+
+  hive-server:
+    image: apache/hive:3.1.3
+    container_name: hive-server
+    ports:
+      - "10000:10000"
+    environment:
+      SERVICE_NAME: hiveserver2
+    depends_on:
+      - hadoop-namenode
+
+  
+
+  # ======================
+  # PostgreSQL (Airflow DB)
+  # ======================
+  postgres:
+    image: postgres:13
+    container_name: postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+
+  # ======================
+  # Airflow Init (RUN ONCE)
+  # ======================
+  airflow-init:
+    image: apache/airflow:2.7.2
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: 'zOKTD9FprR7O0bBsFLumz8eLM4fK97x7r0O28o_RWCo='
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/plugins:/opt/airflow/plugins
+    entrypoint: >
+      bash -c "
+      airflow db init &&
+      airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin
+      "
+    restart: "no"
+
+  # ======================
+  # Airflow Webserver
+  # ======================
+  airflow-webserver:
+    image: apache/airflow:2.7.2
+    container_name: airflow-webserver
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: 'zOKTD9FprR7O0bBsFLumz8eLM4fK97x7r0O28o_RWCo='
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/plugins:/opt/airflow/plugins
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: webserver
+
+  # ======================
+  # Airflow Scheduler
+  # ======================
+  airflow-scheduler:
+    image: apache/airflow:2.7.2
+    container_name: airflow-scheduler
+    restart: always
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+      AIRFLOW__CORE__FERNET_KEY: 'zOKTD9FprR7O0bBsFLumz8eLM4fK97x7r0O28o_RWCo='
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/logs:/opt/airflow/logs
+      - ./airflow/plugins:/opt/airflow/plugins
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: scheduler
+
+volumes:
+  hadoop_namenode_data:
+  hadoop_datanode_data:
+  postgres_data:
+  spark-events:

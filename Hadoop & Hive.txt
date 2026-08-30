@@ -1,0 +1,404 @@
+🔹 What is Speculative Execution?
+
+In Hadoop, speculative execution is a mechanism where the same task (Map or Reduce) is executed on multiple nodes in parallel 
+if the system detects that one copy of the task is running unusually slow.
+
+The idea: don’t wait for a slow node to finish — launch a duplicate copy elsewhere.
+Whichever copy finishes first is accepted, and the others are killed.
+
+
+Example
+
+Imagine a MapReduce job with 100 map tasks.
+
+99 finish in 10 minutes.
+1 slow task is stuck at 60% even after 20 minutes (maybe bad disk).
+Hadoop speculatively launches another copy of that task on a healthy node.
+The new copy finishes in 5 minutes → job completes without waiting for the bad node.
+
+
+
+
+Process Flow (with your diagram)
+
+(a) Normal Operation
+
+Active NameNode (ANN) writes edit logs to JournalNodes.
+Standby NameNode (SNN) reads these edit logs (EL) from JournalNodes and merges them with its own metadata.
+ZooKeeper ensures ANN is active, and SNN is standby.
+
+(b) Failure Handling
+ANN crashes (dead) → ZooKeeper detects it via heartbeats/fencing.
+Locking mechanism (in_use.lock) ensures ANN cannot come back and cause conflicts.
+
+SNN steps up:
+
+Goes into Safe Mode (read-only state).
+Reads the latest Edit Logs (EL) from JournalNodes.
+Merges them with its own fsimage (namespace checkpoint).
+Becomes the new Active NameNode.
+Clients and DataNodes now interact with the new active NN without service interruption.
+
+Key Terms in Your Diagram
+
+Fencing 	→ A mechanism to cut off a dead Active NN, preventing “split-brain.”
+in_use.lock 	→ File lock ensuring only one active NN exists.
+SAFE Mode 	→ Standby NN enters safe mode before becoming active (to ensure metadata is consistent).
+1 Hour Crossed  → If ANN is unresponsive beyond a threshold (heartbeat timeout), failover triggers.
+
+
+🔹 What is the name node and what does it do?
+
+The name node is the master node in Hadoop architecture.
+It manages all the data nodes and maintains the metadata about where each block of data is stored in the cluster.
+It tracks which nodes are available, which have capacity and coordinates all storage and processing operations.
+The NameNode is critical because if it fails, the entire cluster becomes inaccessible.
+
+
+
+🔹 What is Erasure Coding?
+
+Erasure Coding is an algorithm-based data protection technique (similar to RAID-5/6) that splits data into chunks and adds parity blocks.
+
+Instead of keeping full replicas, Hadoop stores a combination of data blocks and parity blocks.
+Even if some blocks are lost (due to node failure), they can be reconstructed from the parity information.
+
+Example (Reed-Solomon EC in Hadoop)
+Suppose Hadoop uses a 6+3 Erasure Coding policy:
+Data is split into 6 data blocks
+3 parity blocks are added
+Total = 9 blocks stored
+
+So storage overhead = 50% (instead of 200% with replication).
+
+👉 That means 1 TB of data will only need 1.5 TB space with EC (instead of 3 TB with replication).
+
+
+
+
+🔹 What is Hadoop Federation?
+
+HDFS Federation allows multiple independent NameNodes to run in the same cluster.
+
+Each NameNode manages a separate namespace volume (a portion of the file system tree).
+All DataNodes are shared across all NameNodes, storing blocks for multiple namespaces.
+Clients can access multiple NameNodes transparently.
+
+👉 In simple words: Instead of one giant boss (single NameNode), Federation introduces multiple bosses, 
+each managing a part of the filesystem, but all workers (DataNodes) are shared.
+
+🔹 How it Works (Step by Step)
+Multiple NameNodes are started, each with its own namespace.
+Example:
+NN1 manages /user
+NN2 manages /data
+NN3 manages /logs
+
+All DataNodes register with every NameNode.
+	DataNodes store blocks and send block reports to each NameNode.
+
+When a client requests a file:
+	The client contacts the appropriate NameNode (depending on which namespace the file belongs to).
+
+The filesystem view is federated, meaning applications see a unified logical structure.
+
+
+🔹 Benefits of Federation
+
+✅ Scalability → Workload spread across multiple NameNodes.
+✅ Isolation → Different applications/workloads can use separate namespaces.
+✅ Flexibility → Independent namespace management (e.g., one NN for logs, another for analytics data).
+✅ Better utilization → All DataNodes are shared, no data silos.
+
+
+
+What is YARN?
+
+YARN (Yet Another Resource Negotiator) is Hadoop’s cluster resource management layer introduced in Hadoop 2.x.
+
+
+
+What Happens When a Job Is Submitted in YARN? (Step-by-Step)
+
+🔥 This is the MOST IMPORTANT part 🔥
+
+Step 1: Client Submits Job
+User submits job (Spark / MR / Hive)
+Job config & jar sent to RM
+
+Step 2: ResourceManager Accepts Job
+ApplicationsManager registers job
+RM assigns Application ID
+
+Step 3: ApplicationMaster Launch
+RM requests a container from a NodeManager
+NodeManager launches ApplicationMaster
+
+Step 4: AM Registers with RM
+AM registers itself
+Negotiates required resources
+
+Step 5: Container Allocation
+RM Scheduler allocates containers
+AM requests containers based on job needs
+
+Step 6: Task Execution
+NodeManagers launch containers
+Tasks execute inside containers
+
+Step 7: Monitoring & Retry
+AM monitors task progress
+Handles failures & retries
+
+Step 8: Job Completion
+AM deregisters from RM
+RM releases resources
+Client receives job status
+
+Flow Diagram (Interview Friendly)
+Client
+  |
+  v
+ResourceManager
+  |
+  v
+ApplicationMaster
+  |
+  v
+NodeManager
+  |
+  v
+Containers (Tasks)
+
+
+
+
+
+
+
+HIVE
+
+What is Hive?
+
+Apache Hive is an open-source data warehouse system for reading, writing, and managing large data set files that are stored directly in either 
+the Hadoop Distributed File System or other data storage systems such as HBase.
+
+Hive enables SQL developers to write Hive Query Language (HQL) statements that are similar to standard SQL statements for data queries and analysis.
+
+Hive is a SQL like query tool to process data stored in HDFS.
+Hive is built on top of MapReduce.
+Whatever queries we write are converted to MapReduce behind the scenes.
+People with SQL knowledge can use hive queries to retrieve or store data in HDFS.
+Hive can process only structured data, that is, data that can be stored in a tabular format.
+Hive is not a database, it simply points to the data stored in HDFS.
+Hive stores only metadata information in a hive Metastore, which is a relational database located outside of HDFS.
+
+
+A Data Warehouse is a type of data management system that is designed for query and analysis rather than transaction processing.
+It includes historical data derived from transaction data from multiple sources.
+
+
+
+Hive is one of the most popular query tools in the Hadoop ecosystem these days.
+
+People do not write MapReduce Java programs.
+
+Hive and other query tools are used which provide a much simpler interface to the Hadoop HDFS.
+
+Data hive is built on top of MapReduce.
+
+Whatever queries we write are converted to MapReduce behind the scenes and get executed on the Hadoop cluster.
+
+
+
+HIVE Architecture
+
+
+- The Hive interface such as Command Line or Web UI sends a query to Driver.
+
+- The driver takes the help of the query compiler that parses the query to check the syntax and query plan or the requirement of the query.
+  (A lot of “query” here :D)
+
+- The compiler sends metadata requests to Metastore.
+
+- Metastore sends metadata as a response to the compiler.
+
+- The compiler checks the requirement and resends the plan to the driver.
+
+- The driver sends the execution plan to the execution engine.
+
+- The execution engine sends the job to JobTracker, which is in Namenode and it assigns this job to TaskTracker, which is in Datanode.
+
+- The Execution engine receives the results from Datanodes.
+
+- The execution engine sends those resultant values to the driver and then it sends the result to the Hive Interface.
+
+
+
+For performance optimization in hive, we use two techniques partitioning and bucketing.
+
+Partitioning divides the data into multiple directories based on column values.
+For example, if we partition by country, Germany's data will be in one folder, France's data in another,and so on.
+This improves query performance because only the relevant folder is scanned.
+We apply partitioning to columns with a limited set of values, such as categorical columns like country or age range.
+
+Bucketing is another way to speed up queries.
+
+In bucketing, we split data into multiple files using a hashing algorithm.
+This is done on columns with values across a large range like customer ID.
+The key differences in partitioning we create different directories, whereas in bucketing we create different files.
+You can use a combination of both to greatly improve query performance.
+
+
+
+What is bucketing in hive and how is it different from partitioning?
+
+Bucketing in hive splits data into multiple files within the same directory using a hashing algorithm.
+It's used on columns with a large range of values like customer ID.
+The key difference is partitioning creates multiple directories, one for each distinct value.
+Bucketing creates multiple files within the same directory.
+Partitioning is for columns with limited distinct values, while bucketing is for columns with many
+unique values, you can combine both techniques for maximum performance.
+
+
+
+What is Bucketing in Hive?
+🔹 Definition
+
+Bucketing divides data inside a table (or partition) into a fixed number of files based on a hash of a column.
+
+📌 Unlike partitioning, buckets are files, not directories.
+
+🔹 Why Bucketing Is Used?
+
+✔ Improves join performance
+✔ Enables sampling
+✔ Better data distribution
+✔ Reduces shuffle during joins
+
+
+
+
+What is Partitioning in Hive?
+
+Partitioning divides a table into sub-directories based on column values to reduce data scanned during queries.
+
+📌 Each partition = separate HDFS directory
+
+🔹 Why Partitioning Is Important?
+
+✔ Faster query performance
+✔ Partition pruning
+✔ Less I/O
+✔ Efficient data management
+
+
+
+1️⃣ Static Partitioning
+
+👉 Partition value is fixed during load
+
+INSERT INTO TABLE sales
+PARTITION (year=2024)
+SELECT order_id, amount FROM staging;
+
+
+2️⃣ Dynamic Partitioning
+
+👉 Partition value comes from data
+
+SET hive.exec.dynamic.partition=true;
+SET hive.exec.dynamic.partition.mode=nonstrict;
+
+INSERT INTO TABLE sales
+PARTITION (year)
+SELECT order_id, amount, year FROM staging;
+
+
+3️⃣ Multi-Level Partitioning
+
+👉 Partition on multiple columns
+
+PARTITIONED BY (year INT, month INT);
+
+Directory structure:
+
+/sales/year=2024/month=01/
+/sales/year=2024/month=02/
+
+
+4️⃣ Time-Based Partitioning (Most Common)
+
+PARTITIONED BY (dt STRING);
+
+Example:
+
+dt=2024-01-15
+
+
+
+
+
+1️⃣ Managed Table (Internal Table)
+👉 What it is
+
+A managed table is fully controlled by Hive — both metadata and data.
+
+DROP Table
+
+❌ Metadata deleted
+❌ Data deleted from HDFS
+
+
+
+2️⃣ External Table
+👉 What it is
+
+Hive manages only metadata, not the actual data.
+
+DROP Table
+
+✔ Metadata deleted
+✔ Data remains in HDFS
+
+
+
+
+What is Hive Warehouse?
+
+Hive Warehouse is the default HDFS location where Hive stores managed table data.
+
+📌 It stores actual data files for managed (internal) tables, not metadata.
+
+
+
+
+
+What is Hive Metastore?
+
+Hive Metastore is a centralized metadata repository that stores information about tables, not the actual data.
+
+📌 Data → HDFS
+📌 Metadata → Metastore (RDBMS)
+
+🔹 What Metadata Does It Store?
+
+Database name
+Table name & type (managed / external)
+Column names & data types
+Partition details
+Table location (HDFS / S3 path)
+SerDe & file format
+Bucketing info
+Table properties (ACID, transactional, etc.)
+
+🔹 What Metastore Does NOT Store ❌
+Actual table data
+Query results
+Row-level data
+
+
+
+
+ 
+
